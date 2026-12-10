@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -38,5 +39,7 @@ class Settings:
         try:
             timeout = float(env.get("FPP_TIMEOUT") or DEFAULT_TIMEOUT)
         except ValueError:
+            timeout = DEFAULT_TIMEOUT
+        if not math.isfinite(timeout) or timeout <= 0:
             timeout = DEFAULT_TIMEOUT
         return cls(host=host, show_dir=show, timeout=timeout)

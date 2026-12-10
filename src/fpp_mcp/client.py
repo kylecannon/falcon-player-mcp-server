@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 MIN_MAJOR_VERSION = 8
-HOST_PATTERN = re.compile(r"[A-Za-z0-9.-]+(:\d{1,5})?")
+HOST_PATTERN = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 
 
 class FppError(Exception):
@@ -24,13 +24,20 @@ class FppError(Exception):
 
 class FppClient:
     def __init__(self, host: str, timeout: float = 10.0, auth: tuple[str, str] | None = None):
+        bad_host = FppError(
+            "The FPP address must be a host name or IPv4 address with an optional port, "
+            "such as 192.168.2.5 or fpp.local:80; fix FPP_HOST or the host argument."
+        )
         match = HOST_PATTERN.fullmatch(host or "")
         port = int(host.rsplit(":", 1)[1]) if match and ":" in host else None
         if not match or (port is not None and not 0 < port < 65536):
-            raise FppError(
-                "The FPP address must be a host name or IPv4 address with an optional port, "
-                "such as 192.168.2.5 or fpp.local:80; fix FPP_HOST or the host argument."
-            )
+            raise bad_host
+        try:
+            # httpx refuses some addresses the pattern lets through, such as IPv4
+            # octets with leading zeros; refuse them here, as one sentence.
+            httpx.URL(scheme="http", host=host.split(":")[0], port=port, path="/api/")
+        except httpx.InvalidURL:
+            raise bad_host from None
         self.host = host
         self.timeout = timeout
         self.auth = auth

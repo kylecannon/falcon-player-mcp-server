@@ -40,7 +40,10 @@ async def test_http_error_names_status_and_next_step(fake_fpp):
     assert "HTTP 404" in msg and _one_sentence(msg)
 
 
-BAD_HOSTS = ["evil@x", "x/../", "http://a/b?", "10.0.0.9:22/a#", "a b", "x:99999", "", "a:1:2", "[::1]"]
+BAD_HOSTS = [
+    "evil@x", "x/../", "http://a/b?", "10.0.0.9:22/a#", "a b", "x:99999", "", "a:1:2", "[::1]",
+    "0177.0.0.1", "192.168.02.5", "x:\u0668\u0660",
+]
 
 
 @pytest.mark.parametrize("host", BAD_HOSTS)
@@ -61,3 +64,10 @@ async def test_redirects_are_not_followed(fake_fpp):
     fake_fpp.redirect_to = "http://127.0.0.1:9/api/x"
     with pytest.raises(FppError):
         await FppClient(fake_fpp.address, timeout=2).get_json("/api/fppd/status")
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "0", "-1", "soon"])
+def test_unusable_timeout_falls_back_to_default(value):
+    from fpp_mcp.config import DEFAULT_TIMEOUT, Settings
+
+    assert Settings.from_env({"FPP_TIMEOUT": value}).timeout == DEFAULT_TIMEOUT
