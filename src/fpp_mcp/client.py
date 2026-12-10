@@ -35,8 +35,10 @@ class FppClient:
         try:
             # httpx refuses some addresses the pattern lets through, such as IPv4
             # octets with leading zeros; refuse them here, as one sentence.
-            httpx.URL(scheme="http", host=host.split(":")[0], port=port, path="/api/")
-        except httpx.InvalidURL:
+            # Reading .host makes httpx decode the name now (IDNA), so names like
+            # "xn--zz" fail here rather than inside a request.
+            httpx.URL(scheme="http", host=host.split(":")[0], port=port, path="/api/").host
+        except (httpx.InvalidURL, UnicodeError):
             raise bad_host from None
         self.host = host
         self.timeout = timeout
@@ -86,7 +88,7 @@ class FppClient:
                     resp = await http.request(method, url, **kwargs)
         except (TimeoutError, httpx.TimeoutException):
             raise self._timeout_error(method, path) from None
-        except httpx.TransportError:
+        except (httpx.TransportError, httpx.InvalidURL, UnicodeError):
             raise FppError(
                 f"Could not reach FPP at {self.host} for {method} {path}; "
                 "check the address (FPP_HOST) and that the player is on the network."

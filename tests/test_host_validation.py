@@ -19,7 +19,7 @@ HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "app
 def _bad_hosts(target: str) -> list[str]:
     return [
         f"evil@{target}", f"{target}/../", f"http://{target}/b?", f"{target}/a#", f"{target}/x",
-        "127.0.0.01", "0177.0.0.1",
+        "127.0.0.01", "0177.0.0.1", "xn--zz", "xn--zz.local:80",
     ]
 
 

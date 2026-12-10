@@ -42,7 +42,7 @@ async def test_http_error_names_status_and_next_step(fake_fpp):
 
 BAD_HOSTS = [
     "evil@x", "x/../", "http://a/b?", "10.0.0.9:22/a#", "a b", "x:99999", "", "a:1:2", "[::1]",
-    "0177.0.0.1", "192.168.02.5", "x:\u0668\u0660",
+    "0177.0.0.1", "192.168.02.5", "x:\u0668\u0660", "xn--zz", "XN--zz", "xn--zz.local:80", "xn--",
 ]
 
 
