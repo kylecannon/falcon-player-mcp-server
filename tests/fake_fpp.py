@@ -27,6 +27,7 @@ class FakeFpp:
         self.requests: list[tuple[str, str]] = []
         self.overrides: dict[str, object] = {}
         self.hang_seconds = 0.0
+        self.redirect_to: str | None = None
         self._server: ThreadingHTTPServer | None = None
 
     def set_reply(self, method: str, path: str, body: object) -> None:
@@ -44,6 +45,12 @@ class FakeFpp:
                     self.rfile.read(length)
                 if fake.hang_seconds:
                     time.sleep(fake.hang_seconds)
+                if fake.redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", fake.redirect_to)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 name = route_file(self.command, path)
                 if name in fake.overrides:
                     body, status = json.dumps(fake.overrides[name]).encode(), 200

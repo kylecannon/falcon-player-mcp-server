@@ -38,3 +38,26 @@ async def test_http_error_names_status_and_next_step(fake_fpp):
         await client.get_json("/api/nothing/here")
     msg = str(exc.value)
     assert "HTTP 404" in msg and _one_sentence(msg)
+
+
+BAD_HOSTS = ["evil@x", "x/../", "http://a/b?", "10.0.0.9:22/a#", "a b", "x:99999", "", "a:1:2", "[::1]"]
+
+
+@pytest.mark.parametrize("host", BAD_HOSTS)
+def test_client_rejects_bad_hosts(host):
+    with pytest.raises(FppError) as exc:
+        FppClient(host)
+    assert _one_sentence(str(exc.value))
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "/api/../x", "/api/a?b=1", "/api/a#x", "http://x/api/a"])
+async def test_client_rejects_non_api_paths(path, fake_fpp):
+    with pytest.raises(FppError):
+        await FppClient(fake_fpp.address).get_json(path)
+    assert fake_fpp.requests == []
+
+
+async def test_redirects_are_not_followed(fake_fpp):
+    fake_fpp.redirect_to = "http://127.0.0.1:9/api/x"
+    with pytest.raises(FppError):
+        await FppClient(fake_fpp.address, timeout=2).get_json("/api/fppd/status")

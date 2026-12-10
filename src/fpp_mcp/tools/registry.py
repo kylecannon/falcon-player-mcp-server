@@ -6,6 +6,8 @@ local:  needs the Mac's show folder.
 
 from __future__ import annotations
 
+import functools
+import inspect
 from typing import Any, Callable
 
 from mcp.server.mcpserver import MCPServer
@@ -37,10 +39,24 @@ def load_all() -> None:
     from fpp_mcp.tools import status  # noqa: F401  (each module registers itself)
 
 
-def build_server(groups: tuple[str, ...] = GROUPS) -> MCPServer:
+def _without_host(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """The same tool with no `host` argument, so it only ever talks to FPP_HOST."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        return await fn(*args, host=None, **kwargs)
+
+    sig = inspect.signature(fn, eval_str=True)
+    params = [p for name, p in sig.parameters.items() if name != "host"]
+    wrapper.__signature__ = sig.replace(parameters=params)  # type: ignore[attr-defined]
+    return wrapper
+
+
+def build_server(groups: tuple[str, ...] = GROUPS, allow_host: bool = True) -> MCPServer:
+    """allow_host=False drops the per-call `host` argument from every tool."""
     load_all()
     server = MCPServer("fpp-mcp")
     for g in groups:
         for fn, opts in _registry[g]:
-            server.tool(**opts)(fn)
+            server.tool(**opts)(fn if allow_host else _without_host(fn))
     return server

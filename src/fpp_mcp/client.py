@@ -8,11 +8,14 @@ HTTP status when there is one, and the next step.
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from typing import Any
 
 import httpx
 
 MIN_MAJOR_VERSION = 8
+HOST_PATTERN = re.compile(r"[A-Za-z0-9.-]+(:\d{1,5})?")
 
 
 class FppError(Exception):
@@ -21,33 +24,67 @@ class FppError(Exception):
 
 class FppClient:
     def __init__(self, host: str, timeout: float = 10.0, auth: tuple[str, str] | None = None):
+        match = HOST_PATTERN.fullmatch(host or "")
+        port = int(host.rsplit(":", 1)[1]) if match and ":" in host else None
+        if not match or (port is not None and not 0 < port < 65536):
+            raise FppError(
+                "The FPP address must be a host name or IPv4 address with an optional port, "
+                "such as 192.168.2.5 or fpp.local:80; fix FPP_HOST or the host argument."
+            )
         self.host = host
         self.timeout = timeout
         self.auth = auth
-        self.base_url = host if "://" in host else f"http://{host}"
+        self._hostname = host.split(":")[0]
+        self._port = port
         self._version_checked = False
+        self._deadline: float | None = None
+
+    def _url(self, path: str) -> httpx.URL:
+        if (
+            not path.startswith("/api/")
+            or any(c in path for c in "?#\\")
+            or any(ord(c) < 33 for c in path)
+            or ".." in path.split("/")
+        ):
+            raise FppError(
+                f"Refusing to call {path!r}: only plain FPP /api/ paths are allowed; "
+                "this is a bug in the tool, so report it."
+            )
+        return httpx.URL(scheme="http", host=self._hostname, port=self._port, path=path)
+
+    def _timeout_error(self, method: str, path: str) -> FppError:
+        return FppError(
+            f"FPP at {self.host} did not answer {method} {path} within {self.timeout:g} s; "
+            "check the player is powered and on the network, or raise FPP_TIMEOUT."
+        )
 
     async def _request(
         self, method: str, path: str, *, check_version: bool = True, **kwargs: Any
     ) -> httpx.Response:
+        # One budget of `timeout` seconds covers everything this client does,
+        # the version check and every request after it.
+        url = self._url(path)
+        if self._deadline is None:
+            self._deadline = time.monotonic() + self.timeout
         if check_version and not self._version_checked:
             await self._check_version()
-        url = self.base_url + path
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise self._timeout_error(method, path)
         try:
-            async with asyncio.timeout(self.timeout):
-                async with httpx.AsyncClient(timeout=self.timeout, auth=self.auth) as http:
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(
+                    timeout=remaining, auth=self.auth, follow_redirects=False
+                ) as http:
                     resp = await http.request(method, url, **kwargs)
         except (TimeoutError, httpx.TimeoutException):
-            raise FppError(
-                f"FPP at {self.host} did not answer {method} {path} within {self.timeout:g} s; "
-                "check the player is powered and on the network, or raise FPP_TIMEOUT."
-            ) from None
+            raise self._timeout_error(method, path) from None
         except httpx.TransportError:
             raise FppError(
                 f"Could not reach FPP at {self.host} for {method} {path}; "
                 "check the address (FPP_HOST) and that the player is on the network."
             ) from None
-        if resp.status_code >= 400:
+        if resp.status_code >= 400 or 300 <= resp.status_code < 400:
             raise FppError(self._status_message(method, path, resp.status_code))
         return resp
 

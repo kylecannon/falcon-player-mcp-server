@@ -21,7 +21,7 @@ def test_serve_http_lists_only_player_tools(fake_fpp):
     port = _free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "fpp_mcp", "serve-http", "--host", "127.0.0.1", "--port", str(port)],
-        env={"FPP_HOST": fake_fpp.address, "PATH": ""},
+        env={"FPP_HOST": fake_fpp.address},
     )
     try:
         url = f"http://127.0.0.1:{port}/mcp"

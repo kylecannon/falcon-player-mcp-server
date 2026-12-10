@@ -10,7 +10,7 @@ from fpp_mcp.tools.registry import build_server
 def serve_http(host: str, port: int) -> None:
     import uvicorn
 
-    server = build_server(("player",))
+    server = build_server(("player",), allow_host=False)
     app = server.streamable_http_app(json_response=True, stateless_http=True, host=host)
     uvicorn.run(app, host=host, port=port, log_level="warning")
 

@@ -38,7 +38,7 @@ Transport: stdio. Configuration by environment variable or a small config file: 
 
 | Call | Status | Notes |
 |---|---|---|
-| `GET /api/fppd/status` | VERIFIED (via the existing tool) | Fields used: `status_name`, `mode_name`, `current_playlist`, `current_sequence`, `seconds_played`, `seconds_remaining`, `next_playlist`, `scheduler`, `volume`, `testMode`, `uptimeTotalSeconds`, `advancedView.channelRanges`, `advancedView.Version` |
+| `GET /api/fppd/status` | VERIFIED (via the existing tool) | Fields used: `status_name`, `mode_name`, `current_playlist`, `current_sequence`, `seconds_played`, `seconds_remaining`, `next_playlist`, `scheduler`, `volume`, `testMode`, `uptimeTotalSeconds` (fppd uptime), `version`, `scheduler.nextPlaylist.playlistName`. Not in fppd status (checked against FPP 10.4 source): `advancedView`; the channel range comes from `GET /api/system/info` (`channelRanges`). `testMode` is present only while a test runs |
 | `GET /api/playlists` | VERIFIED | Returns an array of names |
 | `GET /api/playlist/:name` | VERIFIED | Format below; `playlistInfo` is filled in by FPP |
 | `POST /api/playlist/:name` | VERIFIED in part | Creates the file. Body must be JSON sent with `Content-Type: application/json`; a `text/plain` body produced an empty playlist |
