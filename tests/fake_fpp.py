@@ -1,0 +1,87 @@
+"""A fake FPP for tests.
+
+Answers each route from one file under fixtures/replies/, named
+METHOD__path with slashes turned into underscores, for example
+GET__api_fppd_status.json. Later tests add a file per route; this module
+does not change. Every request received is logged in `requests`.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+REPLIES = Path(__file__).parent / "fixtures" / "replies"
+
+
+def route_file(method: str, path: str) -> str:
+    return f"{method}__{path.strip('/').replace('/', '_')}.json"
+
+
+class FakeFpp:
+    def __init__(self, replies_dir: Path = REPLIES):
+        self.replies_dir = replies_dir
+        self.requests: list[tuple[str, str]] = []
+        self.overrides: dict[str, object] = {}
+        self.hang_seconds = 0.0
+        self.redirect_to: str | None = None
+        self._server: ThreadingHTTPServer | None = None
+
+    def set_reply(self, method: str, path: str, body: object) -> None:
+        self.overrides[route_file(method, path)] = body
+
+    def _handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _serve(self) -> None:
+                path = self.path.split("?")[0]
+                fake.requests.append((self.command, self.path))
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                if fake.hang_seconds:
+                    time.sleep(fake.hang_seconds)
+                if fake.redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", fake.redirect_to)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                name = route_file(self.command, path)
+                if name in fake.overrides:
+                    body, status = json.dumps(fake.overrides[name]).encode(), 200
+                elif (fake.replies_dir / name).exists():
+                    body, status = (fake.replies_dir / name).read_bytes(), 200
+                else:
+                    body, status = b'{"status":"ERROR","message":"not found"}', 404
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+
+            do_GET = do_POST = do_DELETE = do_PUT = _serve
+
+            def log_message(self, *args) -> None:
+                pass
+
+        return Handler
+
+    def start(self) -> str:
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        host, port = self._server.server_address
+        return f"{host}:{port}"
+
+    def stop(self) -> None:
+        if self._server:
+            self._server.shutdown()
+            self._server.server_close()
