@@ -11,12 +11,15 @@ import asyncio
 import fnmatch
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
 from fpp_mcp.client import FppClient, FppError
+from fpp_mcp.config import show_folder
 from fpp_mcp.connect import make_client
+from fpp_mcp.fseq import FseqError, read_fseq_header
 from fpp_mcp.tools.common import (
     capped,
     dump,
@@ -314,21 +317,48 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
 # ------------------------------------------------------------- sequence
 
 
+def resolve_local(path: str, what: str) -> Path:
+    """A file or folder under the show folder (FPP_SHOW_DIR, else the default show folder); relative paths start there."""
+    show = show_folder()
+    try:
+        root = show.resolve(strict=True)
+        target = (root / Path(path).expanduser()).resolve(strict=True)
+    except OSError:
+        raise ToolError(f"The {what} {path!r} does not exist in the show folder {show}.") from None
+    if target != root and root not in target.parents:
+        raise ToolError(f"The {what} {path!r} is outside the show folder {show}; only the show folder is read.")
+    return target
+
+
 @tool("player", title="FPP sequence info")
-async def fpp_fseq_info(name: str, host: str | None = None, verbose: bool = False) -> str:
-    """What FPP reads from a sequence file on the player: channel count, frames, step
-    time, length, sparse channel ranges, and the media file named inside the file
-    (its `mf` header, not its file name). verbose=true returns FPP's raw reply."""
-    path = f"/api/sequence/{path_name(name, 'sequence')}/meta"
-    with fpp_errors():
-        client = make_client(host)
-        raw = await client.get_json(path)
+async def fpp_fseq_info(
+    name: str | None = None, path: str | None = None, host: str | None = None, verbose: bool = False
+) -> str:
+    """What an .fseq says about itself: channel count, frames, step time, length,
+    sparse channel ranges, and the media file named inside the file (its `mf` header,
+    not its file name). Give `name` for a sequence on the player, or `path` for a file
+    in the show folder on this Mac (absolute, or relative to the show folder); the
+    local file is read from its header only. verbose=true returns the raw header."""
+    if bool(name) == bool(path):
+        raise ToolError("Give either name (a sequence on the player) or path (a file in the show folder).")
+    if path:
+        file = resolve_local(path, "sequence file")
+        try:
+            raw = read_fseq_header(file)
+        except FseqError as err:
+            raise ToolError(str(err)) from None
+        where, name = "the file", file.name
+    else:
+        with fpp_errors():
+            client = make_client(host)
+            raw = await client.get_json(f"/api/sequence/{path_name(name, 'sequence')}/meta")
+        where = f"FPP at {client.host}"
     if verbose:
         return dump(raw)
     if not isinstance(raw, dict):
-        raise ToolError(f"FPP at {client.host} returned an unexpected sequence reply; check the player's version.")
+        raise ToolError(f"{where} returned an unexpected sequence reply; check the player's version.")
     if raw.get("NumFrames") in (-1, None) or raw.get("StepTime") in (-1, None):
-        raise ToolError(f"FPP at {client.host} could not read {name!r} as a sequence; check the file is a valid .fseq.")
+        raise ToolError(f"{where} could not read {name!r} as a sequence; check the file is a valid .fseq.")
     headers = raw.get("variableHeaders") if isinstance(raw.get("variableHeaders"), dict) else {}
     mf = headers.get("mf")
     # fsequtils prints a header that is not text as "<binary data of length N>"; that is not a file name.

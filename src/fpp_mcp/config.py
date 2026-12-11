@@ -10,6 +10,7 @@ from pathlib import Path
 
 DEFAULT_HOST = "fpp.local"
 DEFAULT_TIMEOUT = 10.0
+DEFAULT_SHOW_DIR = Path("/Users/kyle/Dropbox/xLights 3D")  # the show folder the local tools read when FPP_SHOW_DIR is unset
 
 
 def host_from_networks(show_dir: Path) -> str | None:
@@ -43,3 +44,8 @@ class Settings:
         if not math.isfinite(timeout) or timeout <= 0:
             timeout = DEFAULT_TIMEOUT
         return cls(host=host, show_dir=show, timeout=timeout)
+
+
+def show_folder() -> Path:
+    """The xLights show folder: FPP_SHOW_DIR, else the default one."""
+    return Settings.from_env().show_dir or DEFAULT_SHOW_DIR
