@@ -71,7 +71,11 @@ async def fpp_compare(
 # FPP's universe `type` numbers (the Universe Outputs page, www/co-universes.php).
 UNIVERSE_TYPES = {0: "E1.31 multicast", 1: "E1.31 unicast", 2: "Art-Net broadcast", 3: "Art-Net unicast",
                   4: "DDP raw", 5: "DDP one-based", 6: "KiNet v1", 7: "KiNet v2"}
-OUTPUT_FILES = ("co-universes", "universeOutputs")
+# The /api/channel/output/{file} key for config/co-universes.json (www/config.php); a
+# file name such as "co-universes" is not a key and FPP answers 200 "Invalid file".
+OUTPUT_KEY = "universeOutputs"
+# Types that repeat channelCount for each universeCount (UDPOutput.cpp, UniverseRangeFits).
+REPEATING_TYPES = {0, 1, 2, 3, 6, 7, 9}
 
 
 def _int(value: Any) -> int:
@@ -92,8 +96,12 @@ def parse_outputs(doc: Any) -> list[list[Any]]:
         if isinstance(universes, list):
             for u in universes:
                 if isinstance(u, dict) and _int(u.get("active", 1)):
-                    kind = UNIVERSE_TYPES.get(_int(u.get("type")), f"type {u.get('type')}")
-                    rows.append([kind, u.get("address") or "", _int(u.get("startChannel")), _int(u.get("channelCount"))])
+                    utype = _int(u.get("type"))
+                    kind = UNIVERSE_TYPES.get(utype, f"type {u.get('type')}")
+                    count = _int(u.get("channelCount"))
+                    if utype in REPEATING_TYPES:
+                        count *= max(1, _int(u.get("universeCount", 1)))
+                    rows.append([kind, u.get("address") or "", _int(u.get("startChannel")), count])
         elif _int(entry.get("channelCount")):
             rows.append([str(entry.get("type", "output")), entry.get("address") or "", _int(entry.get("startChannel")) or 1,
                          _int(entry.get("channelCount"))])
@@ -127,23 +135,19 @@ async def fpp_outputs(host: str | None = None, verbose: bool = False) -> str:
     show folder. A mismatch means FPP's output setup and xLights disagree.
     verbose=true returns FPP's raw output file."""
     show = show_folder()
-    docs: dict[str, Any] = {}
-    errors: list[str] = []
     with fpp_errors():
         client = make_client(host)
-        for name in OUTPUT_FILES:
-            try:
-                docs[name] = await client.get_json(f"/api/channel/output/{name}")
-                break  # the first file the player has is its universe outputs
-            except FppError as err:
-                if "HTTP 404" not in str(err):
-                    raise
-                errors.append(name)
-    if not docs:
-        raise ToolError(f"FPP at {client.host} has no channel output file ({', '.join(OUTPUT_FILES)}); check the player's version.")
+        try:
+            doc = await client.get_json(f"/api/channel/output/{OUTPUT_KEY}")
+        except FppError as err:
+            if "HTTP 404" not in str(err):
+                raise
+            doc = None
+    if not isinstance(doc, dict) or not isinstance(doc.get("channelOutputs"), list):
+        raise ToolError(f"FPP at {client.host} has no universe output file (co-universes.json) with channel outputs.")
     if verbose:
-        return dump(docs)
-    outputs = [row for doc in docs.values() for row in parse_outputs(doc)]
+        return dump(doc)
+    outputs = parse_outputs(doc)
     fpp_total = sum(r[3] for r in outputs)
     xl_total, controllers = xlights_channels(show)
     out: dict[str, Any] = {
