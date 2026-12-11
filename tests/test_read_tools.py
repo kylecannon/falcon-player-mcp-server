@@ -367,7 +367,7 @@ async def test_health_verbose_is_the_raw_replies(fake_fpp):
 # -- shared behaviour
 
 async def test_a_player_with_a_ui_password_gives_one_sentence_with_the_next_step(fake_fpp):
-    fake_fpp.refuse = {"/api/schedule": 401, "/api/playlists/validate": 403}
+    fake_fpp.refuse = {"/api/schedule": 401, "/api/playlists/validate": 401}
     with pytest.raises(ToolError, match="has a UI password"):
         await read.fpp_schedule_get(host=fake_fpp.address)
     with pytest.raises(ToolError, match="has a UI password"):
