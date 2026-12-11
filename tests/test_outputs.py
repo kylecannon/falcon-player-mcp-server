@@ -85,6 +85,12 @@ async def test_no_output_file_is_one_sentence(fake_fpp, show):
         await local.fpp_outputs(host=fake_fpp.address)
 
 
+async def test_missing_version_is_not_reported_as_no_output_file(fake_fpp, show):
+    fake_fpp.refuse = {"/api/fppd/version": 404, "/api/system/info": 404}
+    with pytest.raises(ToolError, match="did not report a version"):
+        await local.fpp_outputs(host=fake_fpp.address)
+
+
 async def test_missing_xlights_networks(fake_fpp, tmp_path, monkeypatch):
     monkeypatch.setenv("FPP_SHOW_DIR", str(tmp_path))
     fake_fpp.set_reply("GET", "/api/channel/output/universeOutputs", ddp(7701))

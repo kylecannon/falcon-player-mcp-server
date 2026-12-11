@@ -140,7 +140,9 @@ async def fpp_outputs(host: str | None = None, verbose: bool = False) -> str:
         try:
             doc = await client.get_json(f"/api/channel/output/{OUTPUT_KEY}")
         except FppError as err:
-            if "HTTP 404" not in str(err):
+            # Only a 404 for the output file itself means "no file"; the version check
+            # can also report a 404, and that error must reach the user as it is.
+            if f"has no /api/channel/output/{OUTPUT_KEY} (HTTP 404)" not in str(err):
                 raise
             doc = None
     if not isinstance(doc, dict) or not isinstance(doc.get("channelOutputs"), list):
