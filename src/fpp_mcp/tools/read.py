@@ -225,7 +225,11 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
             *(read_one(f"/api/sequence/{path_name(s, 'sequence')}/meta") for s in sequences)
         )
         seq_len = {s: _seq_seconds(m) for s, m in zip(sequences, metas)}
-        unread_seq = {s: m for s, m in zip(sequences, metas) if isinstance(m, FppError)}
+        unread_seq: dict[str, Any] = {s: m for s, m in zip(sequences, metas) if isinstance(m, FppError)}
+        # FPP answers 200 with StepTime and NumFrames of -1 when fsequtils cannot read the file.
+        unread_seq.update(
+            {s: "FPP could not read its header" for s in sequences if s not in unread_seq and seq_len[s] is None}
+        )
         unread_seq.update({s: "over the per-call limit" for s in wanted[MAX_SEQUENCES_CHECKED:]})
         try:
             music = await client.get_json("/api/files/Music")
@@ -281,6 +285,11 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
                     sl = seq_len.get(e.get("sequenceName"))
                     item = _num(e.get("duration"))
                     ml = media_len.get(e.get("mediaName"))
+                    if ml is None:
+                        # Not in the Music listing (video, say) or FPP has not measured it yet.
+                        if pname not in unchecked:
+                            unchecked.append(pname)
+                        found.append(f"{where}: media length not known, so it was not compared")
                     if sl and item is not None and abs(sl - item) > 1:
                         found.append(
                             f"{where}: item says {seconds_text(item)} but sequence is {seconds_text(sl)}"

@@ -145,9 +145,11 @@ async def test_playlist_get_size_cap(fake_fpp):
 
 async def test_playlist_validate_reports_missing_media_length_and_disabled_items(fake_fpp):
     out = under_2kb(await read.fpp_playlist_validate(host=fake_fpp.address))
-    assert out["checked"] == 2 and out["ok"] == ["Grand Finale"]
+    assert out["checked"] == 1 and out["ok"] == ["Grand Finale"]
+    assert out["not_fully_checked"] == ["Upbeat Christmas"]
     text = "\n".join(out["problems"])
     assert "Media 'Missing Song.mp3' not found" in text
+    assert "media length not known" in text
     assert "main #3: item says 5:30 but sequence is 4:30" in text
     assert "main #4: disabled" in text
 
@@ -178,6 +180,22 @@ async def test_playlist_validate_never_counts_an_unread_item_as_ok(fake_fpp):
     out = json.loads(await read.fpp_playlist_validate("Grand Finale", host=fake_fpp.address))
     assert out["ok"] == [] and out["not_fully_checked"] == ["Grand Finale"]
     assert "lengths not checked" in "\n".join(out["problems"]) and "Grand Finale.fseq" in "\n".join(out["notes"])
+
+
+async def test_playlist_validate_does_not_count_an_unreadable_header_as_ok(fake_fpp):
+    # FPP answers 200 with StepTime and NumFrames of -1 when fsequtils cannot read the file.
+    fake_fpp.set_reply("GET", "/api/sequence/Grand Finale.fseq/meta",
+                       {"Name": "Grand Finale.fseq", "StepTime": -1, "NumFrames": -1})
+    out = json.loads(await read.fpp_playlist_validate("Grand Finale", host=fake_fpp.address))
+    assert out["ok"] == [] and out["not_fully_checked"] == ["Grand Finale"]
+    assert "could not read its header" in "\n".join(out["notes"])
+
+
+async def test_playlist_validate_does_not_count_unknown_media_length_as_ok(fake_fpp):
+    fake_fpp.set_reply("GET", "/api/files/Music", {"files": []})
+    out = json.loads(await read.fpp_playlist_validate("Grand Finale", host=fake_fpp.address))
+    assert out["ok"] == [] and out["not_fully_checked"] == ["Grand Finale"]
+    assert "media length not known" in "\n".join(out["problems"])
 
 
 async def test_playlist_validate_names_playlists_beyond_the_limit(fake_fpp, monkeypatch):
