@@ -28,6 +28,8 @@ class KeychainError(Exception):
 
 
 def _security(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    if os.environ.get("FPP_MCP_KEYCHAIN", "").lower() == "off":
+        raise KeychainError("The macOS Keychain is switched off (FPP_MCP_KEYCHAIN=off).")
     try:
         return subprocess.run(
             [SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=30
@@ -66,10 +68,19 @@ def keychain_clear(host: str) -> bool:
     raise KeychainError(f"Could not remove the password for {host} from the macOS Keychain.")
 
 
-def credentials_for(host: str, env: dict[str, str] | None = None) -> tuple[str, str] | None:
-    """(user, password) for this host, or None when no password is set."""
+def credentials_for(
+    host: str, env: dict[str, str] | None = None, default_host: str | None = None
+) -> tuple[str, str] | None:
+    """(user, password) for this host, or None when no password is set.
+
+    FPP_PASSWORD belongs to the configured player (`default_host`, FPP_HOST)
+    only; any other host gets its own Keychain entry or nothing. The host must
+    already be validated: it reaches `security -a` here.
+    """
     env = os.environ if env is None else env
-    password = env.get("FPP_PASSWORD")
+    password = None
+    if default_host is not None and host.lower() == default_host.lower():
+        password = env.get("FPP_PASSWORD")
     if not password and sys.platform == "darwin":
         password = keychain_get(host)
     if not password:

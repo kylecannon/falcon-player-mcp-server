@@ -24,7 +24,7 @@ def _bad_hosts(target: str) -> list[str]:
 
 
 async def _stdio_call(env: dict[str, str], args: dict):
-    params = StdioServerParameters(command=sys.executable, args=["-m", "fpp_mcp"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "fpp_mcp"], env={"FPP_MCP_KEYCHAIN": "off", **env})
     async with stdio_client(params) as (r, w):
         async with ClientSession(r, w) as session:
             await session.initialize()
@@ -61,7 +61,7 @@ def test_serve_http_has_no_host_argument_and_only_talks_to_fpp_host(fake_fpp):
     port = _free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "fpp_mcp", "serve-http", "--host", "127.0.0.1", "--port", str(port)],
-        env={"FPP_HOST": fake_fpp.address, "FPP_TIMEOUT": "3"},
+        env={"FPP_HOST": fake_fpp.address, "FPP_TIMEOUT": "3", "FPP_MCP_KEYCHAIN": "off"},
     )
     try:
         url = f"http://127.0.0.1:{port}/mcp"

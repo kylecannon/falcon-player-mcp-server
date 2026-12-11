@@ -29,6 +29,7 @@ class FakeFpp:
         self.overrides: dict[str, object] = {}
         self.hang_seconds = 0.0
         self.redirect_to: str | None = None
+        self.authorizations: list[str | None] = []
         self.password: str | None = None  # set to turn FPP's UI password on
         self._server: ThreadingHTTPServer | None = None
 
@@ -51,6 +52,7 @@ class FakeFpp:
             def _serve(self) -> None:
                 path = self.path.split("?")[0]
                 fake.requests.append((self.command, self.path))
+                fake.authorizations.append(self.headers.get("Authorization"))
                 length = int(self.headers.get("Content-Length") or 0)
                 if length:
                     self.rfile.read(length)
