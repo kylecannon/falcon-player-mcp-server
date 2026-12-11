@@ -163,6 +163,10 @@ class FppClient:
         resp = await self._request("GET", path, **kwargs)
         return self._json(resp, "GET", path, self.host)
 
+    async def get_text(self, path: str, **kwargs: Any) -> str:
+        """GET a plain-text reply, such as a log file."""
+        return (await self._request("GET", path, **kwargs)).text
+
     async def post_json(self, path: str, body: Any = None, **kwargs: Any) -> Any:
         resp = await self._request("POST", path, json=body, **kwargs)
         return self._json(resp, "POST", path, self.host) if resp.content else None

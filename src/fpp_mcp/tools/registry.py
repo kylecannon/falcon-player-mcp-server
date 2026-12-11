@@ -36,7 +36,7 @@ def tool_names(group: str) -> list[str]:
 
 
 def load_all() -> None:
-    from fpp_mcp.tools import status  # noqa: F401  (each module registers itself)
+    from fpp_mcp.tools import read, status  # noqa: F401  (each module registers itself)
 
 
 def _without_host(fn: Callable[..., Any]) -> Callable[..., Any]:

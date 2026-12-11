@@ -3,7 +3,8 @@
 Answers each route from one file under fixtures/replies/, named
 METHOD__path with slashes turned into underscores, for example
 GET__api_fppd_status.json. Later tests add a file per route; this module
-does not change. Every request received is logged in `requests`.
+does not change. A route whose reply is plain text, such as a log file, is
+a .txt file instead. Every request received is logged in `requests`.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 REPLIES = Path(__file__).parent / "fixtures" / "replies"
 
@@ -29,6 +31,7 @@ class FakeFpp:
         self.overrides: dict[str, object] = {}
         self.hang_seconds = 0.0
         self.redirect_to: str | None = None
+        self.refuse: dict[str, int] = {}  # path -> HTTP status, such as 401 when a UI password is on
         self.authorizations: list[str | None] = []
         self.password: str | None = None  # set to turn FPP's UI password on
         self._server: ThreadingHTTPServer | None = None
@@ -50,7 +53,7 @@ class FakeFpp:
 
         class Handler(BaseHTTPRequestHandler):
             def _serve(self) -> None:
-                path = self.path.split("?")[0]
+                path = unquote(self.path.split("?")[0])
                 fake.requests.append((self.command, self.path))
                 fake.authorizations.append(self.headers.get("Authorization"))
                 length = int(self.headers.get("Content-Length") or 0)
@@ -72,16 +75,30 @@ class FakeFpp:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
+                ctype = "application/json"
+                if path in fake.refuse:
+                    body, status = b'{"status":"ERROR"}', fake.refuse[path]
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 name = route_file(self.command, path)
+                text_file = fake.replies_dir / (name.removesuffix(".json") + ".txt")
                 if name in fake.overrides:
-                    body, status = json.dumps(fake.overrides[name]).encode(), 200
+                    reply = fake.overrides[name]
+                    body, status = (reply if isinstance(reply, str) else json.dumps(reply)).encode(), 200
+                    if isinstance(reply, str):
+                        ctype = "text/plain"
                 elif (fake.replies_dir / name).exists():
                     body, status = (fake.replies_dir / name).read_bytes(), 200
+                elif text_file.exists():
+                    body, status, ctype = text_file.read_bytes(), 200, "text/plain"
                 else:
                     body, status = b'{"status":"ERROR","message":"not found"}', 404
                 try:
                     self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Type", ctype)
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
