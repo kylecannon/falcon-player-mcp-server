@@ -17,6 +17,7 @@ Reply fixtures under tests/fixtures/replies/ are built from FPP 10.4's code:
 """
 
 import json
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -171,6 +172,21 @@ async def test_playlist_validate_flags_an_empty_playlist(fake_fpp):
     assert out["problems"] == ["Grand Finale: has no items"]
 
 
+async def test_playlist_validate_never_counts_an_unread_item_as_ok(fake_fpp):
+    fake_fpp.set_reply("GET", "/api/sequence/Grand Finale.fseq/meta", {"status": "ERROR"})
+    fake_fpp.refuse = {"/api/sequence/Grand Finale.fseq/meta": 500}
+    out = json.loads(await read.fpp_playlist_validate("Grand Finale", host=fake_fpp.address))
+    assert out["ok"] == [] and out["not_fully_checked"] == ["Grand Finale"]
+    assert "lengths not checked" in "\n".join(out["problems"]) and "Grand Finale.fseq" in "\n".join(out["notes"])
+
+
+async def test_playlist_validate_names_playlists_beyond_the_limit(fake_fpp, monkeypatch):
+    monkeypatch.setattr(read, "MAX_PLAYLISTS_CHECKED", 1)
+    out = json.loads(await read.fpp_playlist_validate(host=fake_fpp.address))
+    assert out["not_fully_checked"] == ["Upbeat Christmas"] and "Upbeat Christmas" not in out["ok"]
+    assert "not checked" in out["notes"][0]
+
+
 async def test_playlist_validate_verbose_is_the_raw_reply(fake_fpp):
     raw = json.loads(await read.fpp_playlist_validate(host=fake_fpp.address, verbose=True))
     assert raw[1]["valid"] is False
@@ -186,6 +202,22 @@ async def test_fseq_info_names_the_media_from_the_header_not_the_file_name(fake_
     assert (out["channels"], out["frames"], out["step_ms"], out["fps"]) == (7700, 7360, 25, 40.0)
     assert out["length"] == "3:04" and out["sparse_ranges"] == [[0, 4000], [5000, 2701]]
     assert out["compression"] == "zstd"
+
+
+async def test_fseq_info_binary_media_header_is_unknown_media(fake_fpp):
+    meta = json.load(open(fake_fpp.replies_dir / "GET__api_sequence_Carol of the Bells.fseq_meta.json"))
+    meta["variableHeaders"]["mf"] = "<binary data of length 12>"
+    fake_fpp.set_reply("GET", "/api/sequence/Carol of the Bells.fseq/meta", meta)
+    out = json.loads(await read.fpp_fseq_info("Carol of the Bells.fseq", host=fake_fpp.address))
+    assert out["media_file"] is None and out["media_header"] is None and "binary" in out["note"]
+
+
+async def test_read_tools_send_the_ui_password(fake_fpp, monkeypatch):
+    fake_fpp.password = "secret-pw-123"
+    monkeypatch.setenv("FPP_PASSWORD", "secret-pw-123")
+    monkeypatch.setenv("FPP_HOST", fake_fpp.address)
+    out = json.loads(await read.fpp_schedule_get(host=fake_fpp.address))
+    assert out["count"] > 0
 
 
 async def test_fseq_info_without_a_media_header_and_verbose(fake_fpp):
@@ -234,11 +266,22 @@ async def test_schedule_preview_shows_the_dated_entry_only_on_its_dates(fake_fpp
     assert "start=" in start and "end=" in start
 
 
-async def test_schedule_preview_skips_disabled_and_overridden_items(fake_fpp):
+async def test_schedule_preview_keeps_a_lower_entry_flagged_overridden_for_the_time_left_after_the_higher_one(fake_fpp):
+    raw = json.load(open(fake_fpp.replies_dir / "GET__api_fppd_schedule_range.json"))
+    for item in raw["schedule"]["items"]:
+        if item["playlist"] == "Upbeat Christmas":
+            item["overridden"] = True
+    fake_fpp.set_reply("GET", "/api/fppd/schedule/range", raw)
+    out = json.loads(await read.fpp_schedule_preview(7, host=fake_fpp.address))
+    plan = {d.split()[0]: plays for d, plays in out["plan"]}
+    assert plan["2026-12-12"] == ["16:43-18:00 Upbeat Christmas", "18:00-21:00 Grand Finale", "21:00-23:00 Upbeat Christmas"]
+
+
+async def test_schedule_preview_skips_disabled_items(fake_fpp):
     raw = json.load(open(fake_fpp.replies_dir / "GET__api_fppd_schedule_range.json"))
     for item in raw["schedule"]["items"]:
         if item["playlist"] == "Grand Finale":
-            item["overridden"] = True
+            item["enabled"] = 0
     fake_fpp.set_reply("GET", "/api/fppd/schedule/range", raw)
     out = json.loads(await read.fpp_schedule_preview(7, host=fake_fpp.address))
     assert all(plays == ["16:43-23:00 Upbeat Christmas"] for _, plays in out["plan"])
@@ -325,9 +368,9 @@ async def test_health_verbose_is_the_raw_replies(fake_fpp):
 
 async def test_a_player_with_a_ui_password_gives_one_sentence_with_the_next_step(fake_fpp):
     fake_fpp.refuse = {"/api/schedule": 401, "/api/playlists/validate": 403}
-    with pytest.raises(ToolError, match="UI password is on"):
+    with pytest.raises(ToolError, match="has a UI password"):
         await read.fpp_schedule_get(host=fake_fpp.address)
-    with pytest.raises(ToolError, match="UI password is on"):
+    with pytest.raises(ToolError, match="has a UI password"):
         await read.fpp_playlists(host=fake_fpp.address)
 
 
@@ -337,7 +380,8 @@ async def test_tools_over_mcp_give_compact_replies(fake_fpp):
     from mcp.client.stdio import stdio_client
 
     params = StdioServerParameters(command=sys.executable, args=["-m", "fpp_mcp"],
-                                   env={"FPP_HOST": fake_fpp.address, "FPP_TIMEOUT": "5"})
+                                   env={"FPP_HOST": fake_fpp.address, "FPP_TIMEOUT": "5", "FPP_MCP_KEYCHAIN": "off",
+                                        "PYTHONPATH": os.environ.get("PYTHONPATH", "")})
     calls = {"fpp_files": {"dir": "Sequences"}, "fpp_playlists": {}, "fpp_playlist_get": {"name": "Upbeat Christmas"},
              "fpp_playlist_validate": {}, "fpp_fseq_info": {"name": "Carol of the Bells.fseq"}, "fpp_schedule_get": {},
              "fpp_schedule_preview": {"days": 7}, "fpp_logs": {"lines": 5}, "fpp_health": {}}

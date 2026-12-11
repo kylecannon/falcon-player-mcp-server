@@ -9,7 +9,7 @@ def _params(host: str, **extra: str) -> StdioServerParameters:
     return StdioServerParameters(
         command=sys.executable,
         args=["-m", "fpp_mcp"],
-        env={"FPP_HOST": host, "FPP_TIMEOUT": "3", **extra},
+        env={"FPP_HOST": host, "FPP_TIMEOUT": "3", "FPP_MCP_KEYCHAIN": "off", **extra},
     )
 
 

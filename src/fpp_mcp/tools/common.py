@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from mcp.server.mcpserver.exceptions import ToolError
 
 from fpp_mcp.client import FppClient, FppError
-from fpp_mcp.config import Settings
 
 LIMIT = 2000  # bytes a compact reply may use unless the caller asks for verbose
 
@@ -25,11 +24,6 @@ def fpp_errors() -> Iterator[None]:
         yield
     except FppError as err:
         raise ToolError(str(err)) from None
-
-
-def make_client(host: str | None) -> FppClient:
-    s = Settings.from_env()
-    return FppClient(host or s.host, s.timeout)
 
 
 def dump(value: Any) -> str:

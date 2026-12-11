@@ -16,11 +16,11 @@ from typing import Any
 from mcp.server.mcpserver.exceptions import ToolError
 
 from fpp_mcp.client import FppClient, FppError
+from fpp_mcp.connect import make_client
 from fpp_mcp.tools.common import (
     capped,
     dump,
     fpp_errors,
-    make_client,
     path_name,
     read_clock,
     seconds_text,
@@ -29,6 +29,8 @@ from fpp_mcp.tools.registry import tool
 
 SECTIONS = (("leadIn", "lead-in"), ("mainPlaylist", "main"), ("leadOut", "lead-out"))
 MAX_PLAYLISTS_CHECKED = 25
+MAX_SEQUENCES_CHECKED = 40
+PARALLEL_READS = 4
 
 
 def _num(value: Any) -> float | None:
@@ -43,7 +45,7 @@ def _num(value: Any) -> float | None:
 
 @tool("player", title="FPP files")
 async def fpp_files(dir: str, pattern: str | None = None, host: str | None = None, verbose: bool = False) -> str:
-    """List files in one FPP media folder (Sequences, Music, Video, Images, Scripts,
+    """List files in one FPP media folder (Sequences, Music, Videos, Images, Scripts,
     Logs, Effects). Each row is [name, bytes, modified]; modified is ISO 8601 with
     the player's own UTC offset. The reply also gives the Mac's clock and the
     player's, so clock drift shows. `pattern` is a case-insensitive wildcard such as
@@ -187,15 +189,29 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
         if not chosen:
             raise ToolError(f"FPP at {client.host} has no playlist named {name!r}; list them with fpp_playlists.")
         notes: list[str] = []
+        skipped: set[str] = set()  # playlists whose lengths could not all be checked
         if len(chosen) > MAX_PLAYLISTS_CHECKED:
-            notes.append(f"only the first {MAX_PLAYLISTS_CHECKED} of {len(chosen)} playlists were checked in depth")
+            for c in chosen[MAX_PLAYLISTS_CHECKED:]:
+                skipped.add(c["name"])
+            notes.append(
+                f"{len(chosen) - MAX_PLAYLISTS_CHECKED} of {len(chosen)} playlists were not checked "
+                f"(limit {MAX_PLAYLISTS_CHECKED} per call); name one to check it"
+            )
             chosen = chosen[:MAX_PLAYLISTS_CHECKED]
+        gate = asyncio.Semaphore(PARALLEL_READS)  # the version check already ran on the call above
+
+        async def read_one(path: str) -> Any:
+            async with gate:
+                try:
+                    return await client.get_json(path)
+                except FppError as err:
+                    return err
+
         lists = await asyncio.gather(
-            *(client.get_json(f"/api/playlist/{path_name(str(c['name']), 'playlist')}") for c in chosen),
-            return_exceptions=True,
+            *(read_one(f"/api/playlist/{path_name(str(c['name']), 'playlist')}") for c in chosen)
         )
         playlists = {c["name"]: p for c, p in zip(chosen, lists) if isinstance(p, dict)}
-        sequences = sorted(
+        wanted = sorted(
             {
                 e["sequenceName"]
                 for p in playlists.values()
@@ -203,29 +219,42 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
                 for e in p.get(key) or []
                 if isinstance(e, dict) and e.get("sequenceName") and e.get("enabled") not in (0, "0", False)
             }
-        )[:MAX_PLAYLISTS_CHECKED]
+        )
+        sequences = wanted[:MAX_SEQUENCES_CHECKED]
         metas = await asyncio.gather(
-            *(client.get_json(f"/api/sequence/{path_name(s, 'sequence')}/meta") for s in sequences),
-            return_exceptions=True,
+            *(read_one(f"/api/sequence/{path_name(s, 'sequence')}/meta") for s in sequences)
         )
         seq_len = {s: _seq_seconds(m) for s, m in zip(sequences, metas)}
+        unread_seq = {s: m for s, m in zip(sequences, metas) if isinstance(m, FppError)}
+        unread_seq.update({s: "over the per-call limit" for s in wanted[MAX_SEQUENCES_CHECKED:]})
         try:
             music = await client.get_json("/api/files/Music")
+            media_known = True
         except FppError:
-            music = {}
+            music, media_known = {}, False
+        if not media_known:
+            notes.append("the Music folder could not be read, so media lengths were not checked")
     media_len = {
         f["name"]: _media_seconds(f.get("playtimeSeconds"))
         for f in (music.get("files") if isinstance(music, dict) else None) or []
         if isinstance(f, dict) and "name" in f
     }
+    if unread_seq:
+        notes.append(
+            "sequence lengths not read for: "
+            + ", ".join(f"{n} ({str(why)[:60]})" for n, why in list(unread_seq.items())[:5])
+            + ("..." if len(unread_seq) > 5 else "")
+        )
     problems: list[str] = []
     ok: list[str] = []
+    unchecked: list[str] = sorted(skipped)
     for c in chosen:
         pname = c["name"]
         found = [f"{m}" for m in c.get("messages") or []]
         pl = playlists.get(pname)
         if pl is None:
-            found.append("could not be read to check lengths")
+            found.append("could not be read, so its items and lengths were not checked")
+            unchecked.append(pname)
         else:
             total = 0
             for key, label in SECTIONS:
@@ -244,6 +273,11 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
                         found.append(f"{where}: empty")
                     if kind != "both":
                         continue
+                    if e.get("sequenceName") in unread_seq or not media_known:
+                        if pname not in unchecked:
+                            unchecked.append(pname)
+                        found.append(f"{where}: lengths not checked")
+                        continue
                     sl = seq_len.get(e.get("sequenceName"))
                     item = _num(e.get("duration"))
                     ml = media_len.get(e.get("mediaName"))
@@ -259,7 +293,10 @@ async def fpp_playlist_validate(name: str | None = None, host: str | None = None
             problems += [f"{pname}: {f}" for f in found]
         else:
             ok.append(pname)
-    out: dict[str, Any] = {"checked": len(chosen), "ok": ok, "problems": problems}
+    out: dict[str, Any] = {"checked": len(chosen) - len([u for u in unchecked if u not in skipped]), "ok": ok,
+                           "problems": problems}
+    if unchecked:
+        out["not_fully_checked"] = unchecked
     if notes:
         out["notes"] = notes
     return capped(out, [ok, problems])
@@ -285,6 +322,9 @@ async def fpp_fseq_info(name: str, host: str | None = None, verbose: bool = Fals
         raise ToolError(f"FPP at {client.host} could not read {name!r} as a sequence; check the file is a valid .fseq.")
     headers = raw.get("variableHeaders") if isinstance(raw.get("variableHeaders"), dict) else {}
     mf = headers.get("mf")
+    # fsequtils prints a header that is not text as "<binary data of length N>"; that is not a file name.
+    binary = isinstance(mf, str) and re.fullmatch(r"<binary data of length \d+>", mf) is not None
+    media_file = None if binary or not mf else re.split(r"[\\/]", str(mf))[-1]
     step = _num(raw.get("StepTime"))
     length = _seq_seconds(raw)
     out: dict[str, Any] = {
@@ -300,9 +340,12 @@ async def fpp_fseq_info(name: str, host: str | None = None, verbose: bool = Fals
         # Ranges come from fsequtils as {Start, Length}; shown as [start, length].
         "sparse_ranges": [[r.get("Start"), r.get("Length")] for r in raw.get("Ranges") or [] if isinstance(r, dict)],
         "compression": raw.get("CompressionTypeString"),
-        "media_file": re.split(r"[\\/]", str(mf))[-1] if mf else None,
+        "media_file": media_file,
         "media_header": mf or None,
     }
+    if binary:
+        out["media_header"] = None
+        out["note"] = "the media header holds binary data, so the media file is unknown"
     return capped(out, [out["sparse_ranges"]])
 
 
@@ -394,10 +437,11 @@ async def fpp_schedule_preview(days: int = 7, host: str | None = None, verbose: 
     tz = clock.tz or clock.mac_now.tzinfo
     first = _num(sched.get("rangeStart")) or start
     last = _num(sched.get("rangeEnd")) or start + days * 86400
-    # Entries run in priority order; one that FPP flags as overridden never starts.
+    # Entries run in priority order. FPP flags a lower entry `overridden` while a higher one
+    # covers its start, yet fppd still starts it once the higher one ends, so the
+    # subtraction below decides what plays, not that flag.
     items = sorted(
-        (i for i in sched["items"] if isinstance(i, dict) and i.get("enabled") and not i.get("overridden")
-         and i.get("type") != "command"),
+        (i for i in sched["items"] if isinstance(i, dict) and i.get("enabled") and i.get("type") != "command"),
         key=lambda i: (i.get("priority", 0), i.get("startTime", 0)),
     )
     busy: list[tuple[float, float]] = []

@@ -21,8 +21,21 @@ def main(argv: list[str] | None = None) -> None:
     http = sub.add_parser("serve-http", help="serve the player tools over Streamable HTTP")
     http.add_argument("--host", default="127.0.0.1")
     http.add_argument("--port", type=int, default=8765)
+    for name, help_text in (
+        ("set-password", "save the player's UI password in the macOS Keychain (prompts, no echo)"),
+        ("clear-password", "remove the saved UI password for a player"),
+    ):
+        sub.add_parser(name, help=help_text).add_argument("host")
     args = parser.parse_args(argv)
-    if args.command == "serve-http":
+    if args.command in ("set-password", "clear-password"):
+        from fpp_mcp import auth
+        from fpp_mcp.client import FppError
+
+        try:
+            (auth.set_password if args.command == "set-password" else auth.clear_password)(args.host)
+        except (auth.KeychainError, FppError) as err:
+            raise SystemExit(str(err)) from None
+    elif args.command == "serve-http":
         serve_http(args.host, args.port)
     else:
         build_server().run("stdio")
