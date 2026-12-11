@@ -7,8 +7,8 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from fpp_mcp.client import FppClient, FppError
-from fpp_mcp.config import Settings
+from fpp_mcp.client import FppError
+from fpp_mcp.connect import make_client
 from fpp_mcp.tools.registry import tool
 
 
@@ -87,9 +87,8 @@ async def fpp_status(host: str | None = None, verbose: bool = False) -> str:
     """What the player is doing now: version, mode, playing or idle, playlist and
     item with elapsed and remaining time, next scheduled playlist, volume, test
     mode, channel range, fppd uptime and warnings. verbose=true returns FPP's raw reply."""
-    s = Settings.from_env()
     try:
-        client = FppClient(host or s.host, s.timeout)
+        client = make_client(host)
         raw = await client.get_json("/api/fppd/status")
         if verbose:
             return json.dumps(raw)
