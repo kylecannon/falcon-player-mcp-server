@@ -7,6 +7,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from fpp_mcp.auth import credentials_for
 from fpp_mcp.client import FppClient, FppError
 from fpp_mcp.config import Settings
 from fpp_mcp.tools.registry import tool
@@ -89,7 +90,8 @@ async def fpp_status(host: str | None = None, verbose: bool = False) -> str:
     mode, channel range, fppd uptime and warnings. verbose=true returns FPP's raw reply."""
     s = Settings.from_env()
     try:
-        client = FppClient(host or s.host, s.timeout)
+        target = host or s.host
+        client = FppClient(target, s.timeout, auth=credentials_for(target))
         raw = await client.get_json("/api/fppd/status")
         if verbose:
             return json.dumps(raw)

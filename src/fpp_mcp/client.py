@@ -98,10 +98,15 @@ class FppClient:
         return resp
 
     def _status_message(self, method: str, path: str, status: int) -> str:
-        if status in (401, 403):
+        if status == 401:
+            if self.auth:
+                return (
+                    f"The player at {self.host} refused the FPP password; "
+                    f"check FPP_PASSWORD, or run fpp-mcp set-password {self.host}."
+                )
             return (
-                f"FPP at {self.host} refused {method} {path} (HTTP {status}); "
-                "the player's UI password is on, so set the FPP password for this server."
+                f"The player at {self.host} has a UI password. "
+                f"Run fpp-mcp set-password {self.host}."
             )
         if status == 404:
             return (

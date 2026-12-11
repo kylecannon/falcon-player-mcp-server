@@ -8,6 +8,7 @@ does not change. Every request received is logged in `requests`.
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -28,10 +29,20 @@ class FakeFpp:
         self.overrides: dict[str, object] = {}
         self.hang_seconds = 0.0
         self.redirect_to: str | None = None
+        self.password: str | None = None  # set to turn FPP's UI password on
         self._server: ThreadingHTTPServer | None = None
 
     def set_reply(self, method: str, path: str, body: object) -> None:
         self.overrides[route_file(method, path)] = body
+
+    def _authorized(self, headers) -> bool:
+        """Basic auth as FPP does it: users admin and fpp share one password."""
+        try:
+            kind, token = (headers.get("Authorization") or "").split(" ", 1)
+            user, _, password = base64.b64decode(token).decode().partition(":")
+        except ValueError:
+            return False
+        return kind == "Basic" and user in ("admin", "fpp") and password == self.password
 
     def _handler(self):
         fake = self
@@ -43,6 +54,14 @@ class FakeFpp:
                 length = int(self.headers.get("Content-Length") or 0)
                 if length:
                     self.rfile.read(length)
+                if fake.password is not None and not fake._authorized(self.headers):
+                    body = b'{"status":"ERROR","message":"Unauthorized"}'
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="Falcon Player"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if fake.hang_seconds:
                     time.sleep(fake.hang_seconds)
                 if fake.redirect_to:
